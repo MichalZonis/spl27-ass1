@@ -1,5 +1,4 @@
 #include <cassert>
-#include <csetjmp>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -7,6 +6,7 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -26,7 +26,7 @@ struct SectionReport
     std::string name;
     int passed = 0;
     int failed = 0;
-    bool crashed = false;
+    bool aborted = false;
     bool completed = false;
     std::vector<std::string> failedTests;
 };
@@ -41,9 +41,7 @@ static int g_lastLine = 0;
 static const char *g_lastExpr = "";
 
 static std::streambuf *g_origCoutBuf = nullptr;
-static std::jmp_buf g_sectionJmpBuf;
-static volatile std::sig_atomic_t g_inSectionGuard = 0;
-static volatile std::sig_atomic_t g_caughtSignal = 0;
+static volatile std::sig_atomic_t g_fatalSignal = 0;
 static volatile std::sig_atomic_t g_summaryPrinted = 0;
 static char g_terminateReason[512] = {0};
 
@@ -97,6 +95,7 @@ void printTestSummary()
 
     int totalPassed = 0;
     int totalFailed = 0;
+    bool crashedGlobally = (g_fatalSignal != 0) || (g_terminateReason[0] != '\0');
 
     std::fprintf(stderr, "\n============================================================================\n");
     std::fprintf(stderr, "TEST SUMMARY\n");
@@ -105,15 +104,19 @@ void printTestSummary()
     for (std::size_t i = 0; i < g_sections.size(); ++i)
     {
         const SectionReport &sec = g_sections[i];
-        totalPassed += sec.passed;
-        totalFailed += sec.failed;
+        bool crashedInThisSection = crashedGlobally && (static_cast<int>(i) == g_activeSectionIdx);
+        int secPassed = sec.passed;
+        int secFailed = sec.failed + (crashedInThisSection ? 1 : 0);
+
+        totalPassed += secPassed;
+        totalFailed += secFailed;
 
         const char *statusTag = "[PASS]";
-        if (sec.crashed)
+        if (crashedInThisSection || sec.aborted)
         {
             statusTag = "[CRASH]";
         }
-        else if (sec.failed > 0)
+        else if (secFailed > 0)
         {
             statusTag = "[FAIL]";
         }
@@ -121,16 +124,42 @@ void printTestSummary()
         std::fprintf(stderr, "%s %s: %d passed, %d failed%s\n",
                      statusTag,
                      sec.name.c_str(),
-                     sec.passed,
-                     sec.failed,
-                     sec.crashed ? " (SECTION ABORTED BY ERROR/CRASH)" : "");
+                     secPassed,
+                     secFailed,
+                     (crashedInThisSection || sec.aborted) ? " (SECTION ABORTED)" : "");
 
-        if (!sec.failedTests.empty())
+        if (!sec.failedTests.empty() || crashedInThisSection)
         {
             std::fprintf(stderr, "  Failed tests:\n");
             for (const std::string &failName : sec.failedTests)
             {
                 std::fprintf(stderr, "    - %s\n", failName.c_str());
+            }
+            if (crashedInThisSection)
+            {
+                const char *sub = (g_currentSubtest && g_currentSubtest[0] != '\0')
+                                      ? g_currentSubtest
+                                      : "section body";
+                if (g_fatalSignal != 0)
+                {
+                    std::fprintf(stderr,
+                                 "    - [%s] Fatal signal %s at/after %s:%d (%s)\n",
+                                 sub,
+                                 signalName(static_cast<int>(g_fatalSignal)),
+                                 g_lastFile,
+                                 g_lastLine,
+                                 g_lastExpr);
+                }
+                else if (g_terminateReason[0] != '\0')
+                {
+                    std::fprintf(stderr,
+                                 "    - [%s] %s (at/after %s:%d: %s)\n",
+                                 sub,
+                                 g_terminateReason,
+                                 g_lastFile,
+                                 g_lastLine,
+                                 g_lastExpr);
+                }
             }
         }
     }
@@ -138,11 +167,6 @@ void printTestSummary()
     for (std::size_t i = g_sections.size(); i < kAllSectionNames.size(); ++i)
     {
         std::fprintf(stderr, "[SKIP] %s: not reached\n", kAllSectionNames[i].c_str());
-    }
-
-    if (g_terminateReason[0] != '\0')
-    {
-        std::fprintf(stderr, "Fatal error outside section: %s\n", g_terminateReason);
     }
 
     std::fprintf(stderr, "----------------------------------------------------------------------------\n");
@@ -153,22 +177,15 @@ void printTestSummary()
 
 void handleFatalSignal(int sig)
 {
-    if (g_inSectionGuard)
-    {
-        g_caughtSignal = sig;
-        std::longjmp(g_sectionJmpBuf, 1);
-    }
-
-    static volatile std::sig_atomic_t s_inFallbackHandler = 0;
-    if (s_inFallbackHandler)
+    static volatile std::sig_atomic_t s_inHandler = 0;
+    if (s_inHandler)
     {
         std::signal(sig, SIG_DFL);
         std::raise(sig);
     }
-    s_inFallbackHandler = 1;
+    s_inHandler = 1;
 
-    std::snprintf(g_terminateReason, sizeof(g_terminateReason),
-                  "Fatal signal %s", signalName(sig));
+    g_fatalSignal = sig;
     printTestSummary();
 
     std::signal(sig, SIG_DFL);
@@ -177,12 +194,6 @@ void handleFatalSignal(int sig)
 
 void handleTerminate()
 {
-    if (g_inSectionGuard)
-    {
-        g_caughtSignal = SIGABRT;
-        std::longjmp(g_sectionJmpBuf, 1);
-    }
-
     if (g_terminateReason[0] == '\0')
     {
         try
@@ -211,35 +222,17 @@ void handleTerminate()
     std::abort();
 }
 
-void installSignalHandlers()
-{
-#if defined(__unix__) || defined(__APPLE__)
-    struct sigaction sa;
-    std::memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = handleFatalSignal;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_NODEFER;
-    sigaction(SIGSEGV, &sa, nullptr);
-    sigaction(SIGABRT, &sa, nullptr);
-    sigaction(SIGFPE, &sa, nullptr);
-    sigaction(SIGILL, &sa, nullptr);
-    sigaction(SIGBUS, &sa, nullptr);
-#else
-    std::signal(SIGSEGV, handleFatalSignal);
-    std::signal(SIGABRT, handleFatalSignal);
-    std::signal(SIGFPE, handleFatalSignal);
-    std::signal(SIGILL, handleFatalSignal);
-    std::signal(SIGBUS, handleFatalSignal);
-#endif
-}
-
 void installCrashHandlers()
 {
     g_origCoutBuf = std::cout.rdbuf();
     g_sections.reserve(kAllSectionNames.size());
     std::atexit(printTestSummary);
     std::set_terminate(handleTerminate);
-    installSignalHandlers();
+    std::signal(SIGSEGV, handleFatalSignal);
+    std::signal(SIGABRT, handleFatalSignal);
+    std::signal(SIGFPE, handleFatalSignal);
+    std::signal(SIGILL, handleFatalSignal);
+    std::signal(SIGBUS, handleFatalSignal);
 }
 
 void beginSection(const std::string &name)
@@ -289,13 +282,13 @@ void recordFail(const char *file, int line, const std::string &exprDesc)
     }
 }
 
-void recordSectionAbort(const std::string &reason)
+void recordSectionException(const std::string &reason)
 {
     ++g_failedTests;
     if (g_activeSectionIdx >= 0 && static_cast<std::size_t>(g_activeSectionIdx) < g_sections.size())
     {
         SectionReport &sec = g_sections[g_activeSectionIdx];
-        sec.crashed = true;
+        sec.aborted = true;
         ++sec.failed;
         std::ostringstream oss;
         if (g_currentSubtest && g_currentSubtest[0] != '\0')
@@ -313,41 +306,23 @@ void recordSectionAbort(const std::string &reason)
 
 void runSectionGuarded(void (*fn)())
 {
-    g_caughtSignal = 0;
-    g_inSectionGuard = 1;
-
-    if (setjmp(g_sectionJmpBuf) == 0)
+    try
     {
-        try
-        {
-            fn();
-            g_inSectionGuard = 0;
-        }
-        catch (const std::exception &e)
-        {
-            g_inSectionGuard = 0;
-            restoreCoutIfNeeded();
-            std::string msg = std::string("Uncaught std::exception: ") + e.what();
-            std::cerr << "  [ERROR] " << msg << " -- continuing to next section...\n";
-            recordSectionAbort(msg);
-        }
-        catch (...)
-        {
-            g_inSectionGuard = 0;
-            restoreCoutIfNeeded();
-            std::string msg = "Uncaught unknown non-std exception";
-            std::cerr << "  [ERROR] " << msg << " -- continuing to next section...\n";
-            recordSectionAbort(msg);
-        }
+        fn();
     }
-    else
+    catch (const std::exception &e)
     {
-        g_inSectionGuard = 0;
         restoreCoutIfNeeded();
-        installSignalHandlers();
-        std::string msg = std::string("Fatal signal ") + signalName(static_cast<int>(g_caughtSignal));
-        std::cerr << "  [CRASH] " << msg << " -- continuing to next section...\n";
-        recordSectionAbort(msg);
+        std::string msg = std::string("Uncaught std::exception: ") + e.what();
+        std::cerr << "  [ERROR] " << msg << " -- continuing to next section...\n";
+        recordSectionException(msg);
+    }
+    catch (...)
+    {
+        restoreCoutIfNeeded();
+        std::string msg = "Uncaught unknown non-std exception";
+        std::cerr << "  [ERROR] " << msg << " -- continuing to next section...\n";
+        recordSectionException(msg);
     }
 
     g_activeSectionIdx = -1;
@@ -482,7 +457,7 @@ std::string toStr(const std::vector<T> &vec)
         }                                                                   \
     } while (0)
 
-// Helper to capture std::cout during Server::serve() / step()
+// RAII guard to capture std::cout during Server::serve() / step()
 class CoutCapture
 {
     std::ostringstream buffer;
@@ -494,6 +469,26 @@ public:
     CoutCapture(const CoutCapture &) = delete;
     CoutCapture &operator=(const CoutCapture &) = delete;
     std::string str() const { return buffer.str(); }
+};
+
+// RAII guard to ensure temporary config files are always deleted
+class TempConfigFile
+{
+    std::string path;
+
+public:
+    TempConfigFile(const std::string &filePath, const std::string &jsonContent) : path(filePath)
+    {
+        std::ofstream out(path);
+        out << jsonContent;
+    }
+    ~TempConfigFile()
+    {
+        std::remove(path.c_str());
+    }
+    TempConfigFile(const TempConfigFile &) = delete;
+    TempConfigFile &operator=(const TempConfigFile &) = delete;
+    const std::string &getPath() const { return path; }
 };
 
 // Helper to compute exact expected embedding output string for a token sequence
@@ -582,12 +577,12 @@ void testMemoryBlocksRuleOf5()
 
     SUBTEST("KVBlock polymorphic clone() & virtual destructor");
     MemoryBlock *kvBasePtr = &kv;
-    MemoryBlock *clonedKV = kvBasePtr->clone();
+    std::unique_ptr<MemoryBlock> clonedKV(kvBasePtr->clone());
     ASSERT_EQ(clonedKV->readFromBlock(2), 42);
     ASSERT_EQ(clonedKV->onLastRelease(), IdleAction::KeepCached);
     clonedKV->writeToBlock(2, -1);
     ASSERT_EQ(kv.readFromBlock(2), 42);
-    delete clonedKV;
+    clonedKV.reset(); // Exercises virtual destructor
 
     kv.release();
 
@@ -632,12 +627,12 @@ void testMemoryBlocksRuleOf5()
 
     SUBTEST("EmbeddingWorkspace polymorphic clone() & virtual destructor");
     MemoryBlock *ewBasePtr = &ew;
-    MemoryBlock *clonedEW = ewBasePtr->clone();
+    std::unique_ptr<MemoryBlock> clonedEW(ewBasePtr->clone());
     ASSERT_EQ(clonedEW->readFromBlock(1), 55);
     ASSERT_EQ(clonedEW->onLastRelease(), IdleAction::Destroy);
     clonedEW->writeToBlock(1, -9);
     ASSERT_EQ(ew.readFromBlock(1), 55);
-    delete clonedEW;
+    clonedEW.reset(); // Exercises virtual destructor
 
     ew.release();
     END_SECTION();
@@ -865,10 +860,10 @@ void testRequests()
     ASSERT_EQ(g2.getNeededMemory(gpu), static_cast<std::size_t>(4));
 
     Model llamaCopy("llama", 2);
-    Request *g2Clone = g2.clone(llamaCopy);
+    std::unique_ptr<Request> g2Clone(g2.clone(llamaCopy));
     ASSERT_EQ(g2Clone->getId(), 11);
     ASSERT_TRUE(&g2Clone->getModel() == &llamaCopy);
-    delete g2Clone;
+    g2Clone.reset();
 
     SUBTEST("GenerativeRequest truncated, zero-max, and empty scripted outputs");
     GenerativeRequest gTrunc(12, llama, 0, "one two", "alpha beta gamma delta", 2);
@@ -914,10 +909,10 @@ void testRequests()
     ASSERT_TRUE(emb.getCacheableTokens().empty());
 
     Model e5Copy("e5", 2);
-    Request *embClone = emb.clone(e5Copy);
+    std::unique_ptr<Request> embClone(emb.clone(e5Copy));
     ASSERT_EQ(embClone->getId(), 20);
     ASSERT_TRUE(&embClone->getModel() == &e5Copy);
-    delete embClone;
+    embClone.reset();
 
     emb.reserveMemory(gpu);
     ASSERT_EQ(emb.getNeedToUnreserve(), static_cast<std::size_t>(0));
@@ -997,17 +992,14 @@ void testSchedulingPolicies()
     ASSERT_EQ(ordLongest, expLongest);
 
     SUBTEST("SchedulingPolicy polymorphic clone()");
-    SchedulingPolicy *clonedArrival = arrival.clone();
+    std::unique_ptr<SchedulingPolicy> clonedArrival(arrival.clone());
     ASSERT_EQ(clonedArrival->choose(eligible, gpus), expArrival);
-    delete clonedArrival;
 
-    SchedulingPolicy *clonedShortest = shortest.clone();
+    std::unique_ptr<SchedulingPolicy> clonedShortest(shortest.clone());
     ASSERT_EQ(clonedShortest->choose(eligible, gpus), expShortest);
-    delete clonedShortest;
 
-    SchedulingPolicy *clonedLongest = longest.clone();
+    std::unique_ptr<SchedulingPolicy> clonedLongest(longest.clone());
     ASSERT_EQ(clonedLongest->choose(eligible, gpus), expLongest);
-    delete clonedLongest;
 
     END_SECTION();
 }
@@ -1020,63 +1012,59 @@ void testServerOverallOutput()
     BEGIN_SECTION(kAllSectionNames[5]);
 
     SUBTEST("Server multi-request end-to-end transcript");
-    const std::string cfgPath = "/tmp/spl_overall_output_config.json";
-    {
-        std::ofstream out(cfgPath);
-        out << R"({
-            "scheduling_policy": "longestPrefix",
-            "block_size": 4,
-            "gpus": [
-                { "memory_bytes": 16 },
-                { "memory_bytes": 16 }
-            ],
-            "models": [
-                { "id": "gpt", "embedding_size": 4 },
-                { "id": "embedder", "embedding_size": 4 }
-            ],
-            "requests": [
-                {
-                    "id": 10,
-                    "type": "generative",
-                    "model": "gpt",
-                    "cycle": 0,
-                    "prompt": "a b",
-                    "scripted_output": "c d e",
-                    "max_output_tokens": 2
-                },
-                {
-                    "id": 20,
-                    "type": "generative",
-                    "model": "gpt",
-                    "cycle": 0,
-                    "prompt": "too big",
-                    "scripted_output": "x",
-                    "max_output_tokens": 10
-                },
-                {
-                    "id": 30,
-                    "type": "text_embedder",
-                    "model": "embedder",
-                    "cycle": 1,
-                    "prompt": "x y"
-                },
-                {
-                    "id": 40,
-                    "type": "generative",
-                    "model": "gpt",
-                    "cycle": 4,
-                    "prompt": "a b x",
-                    "scripted_output": "z",
-                    "max_output_tokens": 1
-                }
-            ]
-        })";
-    }
+    TempConfigFile cfg("/tmp/spl_overall_output_config.json", R"({
+        "scheduling_policy": "longestPrefix",
+        "block_size": 4,
+        "gpus": [
+            { "memory_bytes": 16 },
+            { "memory_bytes": 16 }
+        ],
+        "models": [
+            { "id": "gpt", "embedding_size": 4 },
+            { "id": "embedder", "embedding_size": 4 }
+        ],
+        "requests": [
+            {
+                "id": 10,
+                "type": "generative",
+                "model": "gpt",
+                "cycle": 0,
+                "prompt": "a b",
+                "scripted_output": "c d e",
+                "max_output_tokens": 2
+            },
+            {
+                "id": 20,
+                "type": "generative",
+                "model": "gpt",
+                "cycle": 0,
+                "prompt": "too big",
+                "scripted_output": "x",
+                "max_output_tokens": 10
+            },
+            {
+                "id": 30,
+                "type": "text_embedder",
+                "model": "embedder",
+                "cycle": 1,
+                "prompt": "x y"
+            },
+            {
+                "id": 40,
+                "type": "generative",
+                "model": "gpt",
+                "cycle": 4,
+                "prompt": "a b x",
+                "scripted_output": "z",
+                "max_output_tokens": 1
+            }
+        ]
+    })");
 
     Model refEmbedder("embedder", 4);
     std::string expectedReq30Out = computeExpectedEmbeddingOutput(refEmbedder, {"x", "y"});
 
-    Server server(cfgPath);
+    Server server(cfg.getPath());
     std::string actualOutput;
     {
         CoutCapture cap;
@@ -1092,26 +1080,21 @@ void testServerOverallOutput()
         "summary: cycles=6 cache_hits=2 evictions=2\n";
 
     ASSERT_EQ(actualOutput, expectedOutput);
-    std::remove(cfgPath.c_str());
 
     SUBTEST("Server empty requests list transcript");
-    const std::string emptyCfgPath = "/tmp/spl_empty_output_config.json";
-    {
-        std::ofstream out(emptyCfgPath);
-        out << R"({
-            "scheduling_policy": "shortestJob",
-            "block_size": 8,
-            "gpus": [
-                { "memory_bytes": 32 }
-            ],
-            "models": [
-                { "id": "gpt", "embedding_size": 4 }
-            ],
-            "requests": []
-        })";
-    }
+    TempConfigFile emptyCfg("/tmp/spl_empty_output_config.json", R"({
+        "scheduling_policy": "shortestJob",
+        "block_size": 8,
+        "gpus": [
+            { "memory_bytes": 32 }
+        ],
+        "models": [
+            { "id": "gpt", "embedding_size": 4 }
+        ],
+        "requests": []
+    })");
 
-    Server emptyServer(emptyCfgPath);
+    Server emptyServer(emptyCfg.getPath());
     std::string emptyActualOutput;
     {
         CoutCapture cap;
@@ -1119,7 +1102,6 @@ void testServerOverallOutput()
         emptyActualOutput = cap.str();
     }
     ASSERT_EQ(emptyActualOutput, "summary: cycles=0 cache_hits=0 evictions=0\n");
-    std::remove(emptyCfgPath.c_str());
 
     END_SECTION();
 }
@@ -1131,70 +1113,66 @@ void testServerAndRuleOf5()
 {
     BEGIN_SECTION(kAllSectionNames[6]);
 
-    const std::string cfgPath = "/tmp/spl_unit_test_config.json";
-    {
-        std::ofstream out(cfgPath);
-        out << R"({
-            "scheduling_policy": "arrivalOrder",
-            "block_size": 8,
-            "gpus": [
-                { "memory_bytes": 64 },
-                { "memory_bytes": 128 }
-            ],
-            "models": [
-                { "id": "gpt", "embedding_size": 4 },
-                { "id": "embedder", "embedding_size": 4 }
-            ],
-            "requests": [
-                {
-                    "id": 1,
-                    "type": "generative",
-                    "model": "gpt",
-                    "cycle": 0,
-                    "prompt": "what is the capital of france",
-                    "scripted_output": "paris is the capital",
-                    "max_output_tokens": 3
-                },
-                {
-                    "id": 2,
-                    "type": "text_embedder",
-                    "model": "embedder",
-                    "cycle": 1,
-                    "prompt": "the dog barked loudly"
-                },
-                {
-                    "id": 3,
-                    "type": "generative",
-                    "model": "gpt",
-                    "cycle": 2,
-                    "prompt": "hello world",
-                    "scripted_output": "hi there",
-                    "max_output_tokens": 5
-                },
-                {
-                    "id": 4,
-                    "type": "generative",
-                    "model": "gpt",
-                    "cycle": 12,
-                    "prompt": "what is the capital of italy",
-                    "scripted_output": "rome",
-                    "max_output_tokens": 2
-                },
-                {
-                    "id": 5,
-                    "type": "generative",
-                    "model": "gpt",
-                    "cycle": 0,
-                    "prompt": "oversized request",
-                    "scripted_output": "x",
-                    "max_output_tokens": 100
-                }
-            ]
-        })";
-    }
+    TempConfigFile cfg("/tmp/spl_unit_test_config.json", R"({
+        "scheduling_policy": "arrivalOrder",
+        "block_size": 8,
+        "gpus": [
+            { "memory_bytes": 64 },
+            { "memory_bytes": 128 }
+        ],
+        "models": [
+            { "id": "gpt", "embedding_size": 4 },
+            { "id": "embedder", "embedding_size": 4 }
+        ],
+        "requests": [
+            {
+                "id": 1,
+                "type": "generative",
+                "model": "gpt",
+                "cycle": 0,
+                "prompt": "what is the capital of france",
+                "scripted_output": "paris is the capital",
+                "max_output_tokens": 3
+            },
+            {
+                "id": 2,
+                "type": "text_embedder",
+                "model": "embedder",
+                "cycle": 1,
+                "prompt": "the dog barked loudly"
+            },
+            {
+                "id": 3,
+                "type": "generative",
+                "model": "gpt",
+                "cycle": 2,
+                "prompt": "hello world",
+                "scripted_output": "hi there",
+                "max_output_tokens": 5
+            },
+            {
+                "id": 4,
+                "type": "generative",
+                "model": "gpt",
+                "cycle": 12,
+                "prompt": "what is the capital of italy",
+                "scripted_output": "rome",
+                "max_output_tokens": 2
+            },
+            {
+                "id": 5,
+                "type": "generative",
+                "model": "gpt",
+                "cycle": 0,
+                "prompt": "oversized request",
+                "scripted_output": "x",
+                "max_output_tokens": 100
+            }
+        ]
+    })");
 
     SUBTEST("Server mid-run copy constructor, copy assignment & self-assignment");
-    Server original(cfgPath);
+    Server original(cfg.getPath());
 
     std::string prefixOut;
     {
@@ -1207,7 +1185,7 @@ void testServerAndRuleOf5()
 
     Server copied(original);
 
-    Server copyAssigned(cfgPath);
+    Server copyAssigned(cfg.getPath());
     {
         CoutCapture cap;
         ASSERT_TRUE(copyAssigned.step());
@@ -1245,7 +1223,7 @@ void testServerAndRuleOf5()
     ASSERT_CONTAINS(origRest, "summary:");
 
     SUBTEST("Server mid-run move constructor & move assignment");
-    Server src(cfgPath);
+    Server src(cfg.getPath());
     {
         CoutCapture cap;
         ASSERT_TRUE(src.step());
@@ -1260,7 +1238,7 @@ void testServerAndRuleOf5()
     }
     ASSERT_EQ(movedFromOut, "summary: cycles=0 cache_hits=0 evictions=0\n");
 
-    Server moveTarget(cfgPath);
+    Server moveTarget(cfg.getPath());
     {
         CoutCapture cap;
         ASSERT_TRUE(moveTarget.step());
@@ -1284,7 +1262,6 @@ void testServerAndRuleOf5()
         ASSERT_CONTAINS(targetOut, "summary:");
     }
 
-    std::remove(cfgPath.c_str());
     END_SECTION();
 }
 
