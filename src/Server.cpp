@@ -255,7 +255,7 @@ Server::Server(string configPath)
     gpus.reserve(config.gpus.size());
     for (const auto &gpuConfig : config.gpus)
     {
-      std::size_t blocksNum = gpuConfig.memoryBytes / config.blockSize + (gpuConfig.memoryBytes % config.blockSize != 0);
+      std::size_t blocksNum = gpuConfig.memoryBytes / config.blockSize ;
         gpus.emplace_back(blocksNum, config.blockSize); 
     }
     models.reserve(config.models.size());

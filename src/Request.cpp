@@ -164,15 +164,45 @@ std::string GenerativeRequest::getOutput() const
 {
     if (outputTokens.size() > maxOutputTokens)
     {
-        std::string result;
-        for (std::size_t i = 0; i < maxOutputTokens; ++i)
+        if (maxOutputTokens == 0)
         {
-            if (i > 0)
-                result += " ";
-            result += outputTokens[i];
+            return "";
         }
+
+        std::string result;
+        std::size_t wordsSeen = 0;
+        bool inWord = false;
+
+        for (char c : scriptedOutput)
+        {
+            bool isSpace = std::isspace(static_cast<unsigned char>(c)) != 0;
+
+            if (!isSpace && !inWord)
+            {
+                inWord = true;
+                ++wordsSeen;
+                if (wordsSeen > maxOutputTokens)
+                {
+                    break;
+                }
+            }
+            else if (isSpace && inWord)
+            {
+                inWord = false;
+            }
+
+            result += c;
+        }
+
+   
+        while (!result.empty() && std::isspace(static_cast<unsigned char>(result.back())))
+        {
+            result.pop_back();
+        }
+
         return result;
     }
+
     return scriptedOutput;
 }
 std::string EmbeddingRequest::getOutput() const
