@@ -1,58 +1,201 @@
 {
-  "scheduling_policy": "arrivalOrder",
-  "block_size": 8,
+  "scheduling_policy": "longestPrefix",
+  "block_size": 16,
   "gpus": [
-    {
-      "memory_bytes": 64
-    },
-    {
-      "memory_bytes": 128
-    }
+    { "memory_bytes": 64 },
+    { "memory_bytes": 128 },
+    { "memory_bytes": 256 }
   ],
   "models": [
-    {
-      "id": "gpt",
-      "embedding_size": 4
-    },
-    {
-      "id": "embedder",
-      "embedding_size": 4
-    }
+    { "id": "gpt_4tok", "embedding_size": 4 },
+    { "id": "gpt_2tok", "embedding_size": 8 },
+    { "id": "gpt_1tok", "embedding_size": 16 },
+    { "id": "embed_small", "embedding_size": 4 },
+    { "id": "embed_large", "embedding_size": 16 }
   ],
   "requests": [
     {
-      "id": 1,
+      "id": 101,
       "type": "generative",
-      "model": "gpt",
+      "model": "gpt_1tok",
       "cycle": 0,
-      "prompt": "what is the capital of france",
-      "scripted_output": "paris is the capital",
-      "max_output_tokens": 3
+      "prompt": "alpha beta gamma",
+      "scripted_output": "delta epsilon",
+      "max_output_tokens": 1
     },
     {
-      "id": 2,
+      "id": 102,
+      "type": "generative",
+      "model": "gpt_1tok",
+      "cycle": 0,
+      "prompt": "too huge for any gpu",
+      "scripted_output": "x",
+      "max_output_tokens": 15
+    },
+    {
+      "id": 103,
+      "type": "generative",
+      "model": "gpt_4tok",
+      "cycle": 0,
+      "prompt": "one two three four five",
+      "scripted_output": "six seven eight",
+      "max_output_tokens": 10
+    },
+    {
+      "id": 104,
       "type": "text_embedder",
-      "model": "embedder",
+      "model": "embed_large",
       "cycle": 1,
-      "prompt": "the dog barked loudly"
+      "prompt": "Hello,   WORLD!! 2026 -- test_case #1."
     },
     {
-      "id": 3,
+      "id": 105,
       "type": "generative",
-      "model": "gpt",
+      "model": "gpt_2tok",
       "cycle": 2,
-      "prompt": "hello world",
-      "scripted_output": "hi there",
-      "max_output_tokens": 5
+      "prompt": "the quick brown fox jumps",
+      "scripted_output": "over the lazy",
+      "max_output_tokens": 2
     },
     {
-      "id": 4,
+      "id": 106,
       "type": "generative",
-      "model": "gpt",
+      "model": "gpt_1tok",
+      "cycle": 2,
+      "prompt": "the quick brown fox",
+      "scripted_output": "",
+      "max_output_tokens": 0
+    },
+    {
+      "id": 107,
+      "type": "generative",
+      "model": "gpt_1tok",
+      "cycle": 4,
+      "prompt": "alpha beta gamma delta omega",
+      "scripted_output": "zeta",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 108,
+      "type": "generative",
+      "model": "gpt_1tok",
+      "cycle": 6,
+      "prompt": "alpha beta gamma delta",
+      "scripted_output": "eta",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 109,
+      "type": "generative",
+      "model": "gpt_2tok",
+      "cycle": 7,
+      "prompt": "shared prefix chain",
+      "scripted_output": "tail",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 110,
+      "type": "generative",
+      "model": "gpt_2tok",
+      "cycle": 11,
+      "prompt": "shared prefix chain",
+      "scripted_output": "end",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 111,
+      "type": "generative",
+      "model": "gpt_2tok",
+      "cycle": 11,
+      "prompt": "shared prefix chain",
+      "scripted_output": "end",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 112,
+      "type": "generative",
+      "model": "gpt_2tok",
+      "cycle": 11,
+      "prompt": "shared prefix chain",
+      "scripted_output": "end",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 113,
+      "type": "generative",
+      "model": "gpt_2tok",
+      "cycle": 11,
+      "prompt": "shared prefix chain",
+      "scripted_output": "other",
+      "max_output_tokens": 4
+    },
+    {
+      "id": 114,
+      "type": "generative",
+      "model": "gpt_2tok",
+      "cycle": 11,
+      "prompt": "shared prefix chain",
+      "scripted_output": "copy",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 115,
+      "type": "text_embedder",
+      "model": "embed_small",
+      "cycle": 11,
+      "prompt": "shared prefix chain"
+    },
+    {
+      "id": 116,
+      "type": "generative",
+      "model": "gpt_1tok",
       "cycle": 12,
-      "prompt": "what is the capital of italy",
-      "scripted_output": "rome",
+      "prompt": "mid run rejection",
+      "scripted_output": "no",
+      "max_output_tokens": 20
+    },
+    {
+      "id": 117,
+      "type": "generative",
+      "model": "gpt_4tok",
+      "cycle": 12,
+      "prompt": "tie break alpha beta",
+      "scripted_output": "one two",
       "max_output_tokens": 2
+    },
+    {
+      "id": 118,
+      "type": "generative",
+      "model": "gpt_4tok",
+      "cycle": 12,
+      "prompt": "tie break gamma delta",
+      "scripted_output": "three four",
+      "max_output_tokens": 2
+    },
+    {
+      "id": 119,
+      "type": "generative",
+      "model": "gpt_4tok",
+      "cycle": 12,
+      "prompt": "one two three four extra",
+      "scripted_output": "done",
+      "max_output_tokens": 1
+    },
+    {
+      "id": 120,
+      "type": "text_embedder",
+      "model": "embed_small",
+      "cycle": 13,
+      "prompt": "singleton"
+    },
+    {
+      "id": 121,
+      "type": "generative",
+      "model": "gpt_4tok",
+      "cycle": 28,
+      "prompt": "one two three four late",
+      "scripted_output": "arrival",
+      "max_output_tokens": 1
     }
   ]
 }

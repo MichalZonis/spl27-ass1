@@ -17,27 +17,27 @@ public:
 
 class ArrivalOrderPolicy : public SchedulingPolicy
 {
-    public: //Todo: remove
+public:
     std::vector<int> choose(
         const std::vector<const Request *> &eligible,
         const std::vector<GPU> &gpus) const override;
 
     SchedulingPolicy *clone() const override;
 };
+
 class ShortestJobPolicy : public SchedulingPolicy
 {
-    public: //Todo: remove
-
+public:
     std::vector<int> choose(
         const std::vector<const Request *> &eligible,
         const std::vector<GPU> &gpus) const override;
 
     SchedulingPolicy *clone() const override;
 };
+
 class LongestPrefixPolicy : public SchedulingPolicy
 {
-    public: //Todo: remove
-
+public:
     std::vector<int> choose(
         const std::vector<const Request *> &eligible,
         const std::vector<GPU> &gpus) const override;

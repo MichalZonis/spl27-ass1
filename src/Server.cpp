@@ -70,16 +70,8 @@ Config Server::readConfig(string configPath) const
 
 void Server::serve()
 {
-    while (step())
-        ;
-
-    // TODO: erase before submission
-    // std::cout << "Active requests: " << activeRequests.size()
-    //           << "Waiting requests: " << waitingRequests.size()
-    //           << "Non-submitted requests: " << nonSubmittedRequests.size()
-    //           << "Cycles: " << currentCycle
-    //           << std::endl;
-
+    while (step()){}
+    
     int cacheHits = 0;
     int evictions = 0;
     for (std::size_t gpuIndex = 0; gpuIndex < gpus.size(); gpuIndex++)
@@ -99,7 +91,7 @@ bool Server::step()
         return false;
     }
 
-    //    take the request to waiting
+    // take the request to waiting
     for (auto request = nonSubmittedRequests.begin(); request != nonSubmittedRequests.end();)
     {
         if ((*request)->getAdmissionCycle() == currentCycle)
@@ -136,7 +128,7 @@ bool Server::step()
 
     std::vector<bool> handled(waitingRequests.size(), false);
 
-    // for each waiting reauest
+    // for each waiting request
     for (auto requestIndex : order)
     {
 
@@ -333,6 +325,7 @@ void Server::clear()
     }
     models.clear();
 }
+
 Server::Server(const Server &other)
     : gpus(other.gpus), models(), nonSubmittedRequests(),
       waitingRequests(), activeRequests(), policy(other.policy ? other.policy->clone() : nullptr), currentCycle(other.currentCycle)

@@ -149,6 +149,7 @@ void GPU::evict(std::size_t slot)
     evictionCounter++;
     delete memory[slot];
     memory[slot] = nullptr;
+    delete cachedPrefixes[slot];
     cachedPrefixes[slot] = nullptr;
     cachedModelIds[slot] = "";
 }
@@ -341,7 +342,6 @@ GPU &GPU::operator=(GPU &&other)
     blocksNum = other.blocksNum;
     other.blocksNum = 0;
     blockSize = other.blockSize;
-    // other.blockSize = 0;
     evictionCounter = other.evictionCounter;
     other.evictionCounter = 0;
     activeBlocksCounter = other.activeBlocksCounter;
@@ -350,7 +350,6 @@ GPU &GPU::operator=(GPU &&other)
     other.reservedBlocksCounter = 0;
     cacheHits = other.cacheHits;
     other.cacheHits = 0;
-    // requestsReservations = other.requestsReservations;
 
     requestsReservations = std::move(other.requestsReservations);
     other.requestsReservations.clear();
@@ -380,7 +379,6 @@ GPU &GPU::operator=(GPU &&other)
         {
             cachedPrefixes[i] = nullptr;
         }
-        // cachedModelIds[i] = other.cachedModelIds[i];
         cachedModelIds[i] = std::move(other.cachedModelIds[i]);
     }
 
@@ -402,7 +400,6 @@ GPU &GPU::operator=(const GPU &other)
     memory.resize(blocksNum, nullptr);
 
     cachedModelIds.resize(blocksNum);
-    // cachedPrefixes.resize(blocksNum);
 
     cachedPrefixes.resize(blocksNum, nullptr);
 
