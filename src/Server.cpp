@@ -338,7 +338,7 @@ void Server::clear()
 }
 Server::Server(const Server &other)
     : gpus(other.gpus), models(), nonSubmittedRequests(),
-      waitingRequests(), activeRequests(), policy(other.policy->clone()), currentCycle(other.currentCycle)
+      waitingRequests(), activeRequests(), policy(other.policy ? other.policy->clone() : nullptr), currentCycle(other.currentCycle)
 {
 models.reserve(other.models.size());
 for (const Model *m : other.models)
@@ -395,7 +395,7 @@ Server &Server::operator=(const Server &other)
     {
         clear();
         gpus = other.gpus;
-        policy = other.policy->clone();
+        policy = other.policy ? other.policy->clone() : nullptr;
         currentCycle = other.currentCycle;
         models.reserve(other.models.size());
 for (const Model *m : other.models)
