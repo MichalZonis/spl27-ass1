@@ -162,18 +162,15 @@ std::size_t EmbeddingRequest::getNeedToUnreserve() const
 }
 std::string GenerativeRequest::getOutput() const
 {
-    if (outputTokens.size() > maxOutputTokens)
+
+    std::string result = "";
+    for (std::size_t i = 0; i < maxOutputTokens && i < outputTokens.size(); i++)
     {
-        std::string result;
-        for (std::size_t i = 0; i < maxOutputTokens; ++i)
-        {
-            if (i > 0)
-                result += " ";
-            result += outputTokens[i];
-        }
-        return result;
+        if (i > 0)
+            result += " ";
+        result += outputTokens[i];
     }
-    return scriptedOutput;
+    return result;
 }
 std::string EmbeddingRequest::getOutput() const
 {

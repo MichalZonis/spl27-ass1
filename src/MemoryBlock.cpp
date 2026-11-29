@@ -41,6 +41,7 @@ MemoryBlock &MemoryBlock::operator=(MemoryBlock &&other)
     refCount = 0;
     size = other.size;
     data = other.data;
+    other.data = nullptr;
     return *this;
 }
 

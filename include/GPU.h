@@ -42,6 +42,7 @@ public:
     std::size_t findAvailableSlot();
     std::size_t findAvailableSlot(const std::vector<std::size_t> &blocksToIgnore);
     std::size_t getBlockSize() const;
+    std::size_t getBlockNum() const;
     void evict(std::size_t slot);
     std::size_t getEvictions() const;
     std::size_t getCacheHits() const;

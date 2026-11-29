@@ -318,7 +318,12 @@ void GPU::writeToBlock(std::size_t blockId, std::size_t offset, int value)
 void GPU::acquire(std::size_t slot)
 {
     (*memory[slot]).acquire();
-    activeBlocksCounter++;
+
+    if ((*memory[slot]).getRefCount() == 1)
+    {
+        activeBlocksCounter++;
+    }
+
     if (cachedPrefixes[slot] != nullptr)
     {
         cacheHits++;
@@ -459,6 +464,8 @@ void GPU::clear()
 }
 
 std::size_t GPU::getBlockSize() const { return blockSize; }
+
+std::size_t GPU::getBlockNum() const { return blocksNum; }
 
 std::size_t GPU::countIdles(PrefixMatch prefix) const
 {
