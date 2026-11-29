@@ -318,11 +318,11 @@ void GPU::acquire(std::size_t slot)
 {
     (*memory[slot]).acquire();
 
-    if ((*memory[slot]).getRefCount() == 1) 
+    if ((*memory[slot]).getRefCount() == 1)
     {
         activeBlocksCounter++;
     }
-    
+
     if (cachedPrefixes[slot] != nullptr)
     {
         cacheHits++;
@@ -341,7 +341,7 @@ GPU &GPU::operator=(GPU &&other)
     blocksNum = other.blocksNum;
     other.blocksNum = 0;
     blockSize = other.blockSize;
-   // other.blockSize = 0;
+    // other.blockSize = 0;
     evictionCounter = other.evictionCounter;
     other.evictionCounter = 0;
     activeBlocksCounter = other.activeBlocksCounter;
@@ -350,7 +350,7 @@ GPU &GPU::operator=(GPU &&other)
     other.reservedBlocksCounter = 0;
     cacheHits = other.cacheHits;
     other.cacheHits = 0;
-   // requestsReservations = other.requestsReservations;
+    // requestsReservations = other.requestsReservations;
 
     requestsReservations = std::move(other.requestsReservations);
     other.requestsReservations.clear();
@@ -380,8 +380,8 @@ GPU &GPU::operator=(GPU &&other)
         {
             cachedPrefixes[i] = nullptr;
         }
-       // cachedModelIds[i] = other.cachedModelIds[i];
-       cachedModelIds[i] = std::move(other.cachedModelIds[i]);
+        // cachedModelIds[i] = other.cachedModelIds[i];
+        cachedModelIds[i] = std::move(other.cachedModelIds[i]);
     }
 
     return *this;
@@ -402,7 +402,7 @@ GPU &GPU::operator=(const GPU &other)
     memory.resize(blocksNum, nullptr);
 
     cachedModelIds.resize(blocksNum);
-    //cachedPrefixes.resize(blocksNum);
+    // cachedPrefixes.resize(blocksNum);
 
     cachedPrefixes.resize(blocksNum, nullptr);
 
@@ -425,7 +425,7 @@ GPU &GPU::operator=(const GPU &other)
         {
             cachedPrefixes[i] = new std::vector<std::string>(*other.cachedPrefixes[i]);
         }
-    
+
         cachedModelIds[i] = other.cachedModelIds[i];
     }
 
@@ -468,7 +468,7 @@ void GPU::clear()
 
 std::size_t GPU::getBlockSize() const { return blockSize; }
 
-std::size_t GPU::getBlockNum()const { return blocksNum; }
+std::size_t GPU::getBlockNum() const { return blocksNum; }
 
 std::size_t GPU::countIdles(PrefixMatch prefix) const
 {

@@ -70,8 +70,9 @@ Config Server::readConfig(string configPath) const
 
 void Server::serve()
 {
-    while (step());
-   
+    while (step())
+        ;
+
     // TODO: erase before submission
     // std::cout << "Active requests: " << activeRequests.size()
     //           << "Waiting requests: " << waitingRequests.size()
@@ -106,7 +107,7 @@ bool Server::step()
             bool fitsAnyGpu = false;
             for (const GPU &gpu : gpus)
             {
-                if (gpu.getBlocksForMemory((*request)->getMaxNeededMemory()) <= gpu.getBlockNum()) 
+                if (gpu.getBlocksForMemory((*request)->getMaxNeededMemory()) <= gpu.getBlockNum())
                 {
                     fitsAnyGpu = true;
                     break;
@@ -188,16 +189,12 @@ bool Server::step()
             }
         }
 
-        // if request can't be processed by any GPU, reject it
-        if (chosenGPUIndex == -1)
+        if (chosenGPUIndex != -1)
         {
-            continue;
-        }
-        else
-        {
+
             handled[requestIndex] = true;
             // if there is gpu with a better prefix for the requst copy this prefix
-           currReq.setChoosenGPU(chosenGPUIndex);
+            currReq.setChoosenGPU(chosenGPUIndex);
             int bestSrcGPU = -1;
             for (std::size_t gpuIndex = 0; gpuIndex < gpus.size(); gpuIndex++)
             {
@@ -255,8 +252,8 @@ Server::Server(string configPath)
     gpus.reserve(config.gpus.size());
     for (const auto &gpuConfig : config.gpus)
     {
-      std::size_t blocksNum = gpuConfig.memoryBytes / config.blockSize ;
-        gpus.emplace_back(blocksNum, config.blockSize); 
+        std::size_t blocksNum = gpuConfig.memoryBytes / config.blockSize;
+        gpus.emplace_back(blocksNum, config.blockSize);
     }
     models.reserve(config.models.size());
     for (const auto &modelConfig : config.models)
@@ -340,53 +337,53 @@ Server::Server(const Server &other)
     : gpus(other.gpus), models(), nonSubmittedRequests(),
       waitingRequests(), activeRequests(), policy(other.policy ? other.policy->clone() : nullptr), currentCycle(other.currentCycle)
 {
-models.reserve(other.models.size());
-for (const Model *m : other.models)
-{
-    models.push_back(new Model(m->getId(), m->getEmbeddingSize()));
-}
-
-for (const auto &request : other.nonSubmittedRequests)
-{
-    const Model *targetModel = nullptr;
-    for (const Model *m : models)
+    models.reserve(other.models.size());
+    for (const Model *m : other.models)
     {
-        if (m->getId() == request->getModel().getId())
-        {
-            targetModel = m;
-            break;
-        }
+        models.push_back(new Model(m->getId(), m->getEmbeddingSize()));
     }
-    nonSubmittedRequests.push_back(request->clone(*targetModel));
-}
 
-for (const auto &request : other.waitingRequests)
-{
-    const Model *targetModel = nullptr;
-    for (const Model *m : models)
+    for (const auto &request : other.nonSubmittedRequests)
     {
-        if (m->getId() == request->getModel().getId())
+        const Model *targetModel = nullptr;
+        for (const Model *m : models)
         {
-            targetModel = m;
-            break;
+            if (m->getId() == request->getModel().getId())
+            {
+                targetModel = m;
+                break;
+            }
         }
+        nonSubmittedRequests.push_back(request->clone(*targetModel));
     }
-    waitingRequests.push_back(request->clone(*targetModel));
-}
 
-for (const auto &request : other.activeRequests)
-{
-    const Model *targetModel = nullptr;
-    for (const Model *m : models)
+    for (const auto &request : other.waitingRequests)
     {
-        if (m->getId() == request->getModel().getId())
+        const Model *targetModel = nullptr;
+        for (const Model *m : models)
         {
-            targetModel = m;
-            break;
+            if (m->getId() == request->getModel().getId())
+            {
+                targetModel = m;
+                break;
+            }
         }
+        waitingRequests.push_back(request->clone(*targetModel));
     }
-    activeRequests.push_back(request->clone(*targetModel));
-}
+
+    for (const auto &request : other.activeRequests)
+    {
+        const Model *targetModel = nullptr;
+        for (const Model *m : models)
+        {
+            if (m->getId() == request->getModel().getId())
+            {
+                targetModel = m;
+                break;
+            }
+        }
+        activeRequests.push_back(request->clone(*targetModel));
+    }
 }
 
 Server &Server::operator=(const Server &other)
@@ -398,52 +395,52 @@ Server &Server::operator=(const Server &other)
         policy = other.policy ? other.policy->clone() : nullptr;
         currentCycle = other.currentCycle;
         models.reserve(other.models.size());
-for (const Model *m : other.models)
-{
-    models.push_back(new Model(m->getId(), m->getEmbeddingSize()));
-}
-
-for (const auto &request : other.nonSubmittedRequests)
-{
-    const Model *targetModel = nullptr;
-    for (const Model *m : models)
-    {
-        if (m->getId() == request->getModel().getId())
+        for (const Model *m : other.models)
         {
-            targetModel = m;
-            break;
+            models.push_back(new Model(m->getId(), m->getEmbeddingSize()));
         }
-    }
-    nonSubmittedRequests.push_back(request->clone(*targetModel));
-}
 
-for (const auto &request : other.waitingRequests)
-{
-    const Model *targetModel = nullptr;
-    for (const Model *m : models)
-    {
-        if (m->getId() == request->getModel().getId())
+        for (const auto &request : other.nonSubmittedRequests)
         {
-            targetModel = m;
-            break;
+            const Model *targetModel = nullptr;
+            for (const Model *m : models)
+            {
+                if (m->getId() == request->getModel().getId())
+                {
+                    targetModel = m;
+                    break;
+                }
+            }
+            nonSubmittedRequests.push_back(request->clone(*targetModel));
         }
-    }
-    waitingRequests.push_back(request->clone(*targetModel));
-}
 
-for (const auto &request : other.activeRequests)
-{
-    const Model *targetModel = nullptr;
-    for (const Model *m : models)
-    {
-        if (m->getId() == request->getModel().getId())
+        for (const auto &request : other.waitingRequests)
         {
-            targetModel = m;
-            break;
+            const Model *targetModel = nullptr;
+            for (const Model *m : models)
+            {
+                if (m->getId() == request->getModel().getId())
+                {
+                    targetModel = m;
+                    break;
+                }
+            }
+            waitingRequests.push_back(request->clone(*targetModel));
         }
-    }
-    activeRequests.push_back(request->clone(*targetModel));
-}
+
+        for (const auto &request : other.activeRequests)
+        {
+            const Model *targetModel = nullptr;
+            for (const Model *m : models)
+            {
+                if (m->getId() == request->getModel().getId())
+                {
+                    targetModel = m;
+                    break;
+                }
+            }
+            activeRequests.push_back(request->clone(*targetModel));
+        }
     }
     return *this;
 }
