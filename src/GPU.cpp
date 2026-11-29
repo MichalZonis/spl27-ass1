@@ -463,6 +463,8 @@ void GPU::clear()
 
 std::size_t GPU::getBlockSize() const { return blockSize; }
 
+std::size_t GPU::getBlockNum()const { return blocksNum; }
+
 std::size_t GPU::countIdles(PrefixMatch prefix) const
 {
     std::size_t idleCounter(0);

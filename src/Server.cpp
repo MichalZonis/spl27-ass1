@@ -70,10 +70,8 @@ Config Server::readConfig(string configPath) const
 
 void Server::serve()
 {
-    while (step())
-    {
-        currentCycle++;
-    }
+    while (step());
+   
     // TODO: erase before submission
     // std::cout << "Active requests: " << activeRequests.size()
     //           << "Waiting requests: " << waitingRequests.size()
@@ -105,6 +103,23 @@ bool Server::step()
     {
         if ((*request)->getAdmissionCycle() == currentCycle)
         {
+            bool fitsAnyGpu = false;
+            for (const GPU &gpu : gpus)
+            {
+                if (gpu.getBlocksForMemory((*request)->getMaxNeededMemory()) <= gpu.getBlockNum()) 
+                {
+                    fitsAnyGpu = true;
+                    break;
+                }
+            }
+            if (!fitsAnyGpu)
+            {
+                std::cout << "rejected " << (*request)->getId()
+                          << " cycle=" << currentCycle << std::endl;
+                delete *request;
+                request = nonSubmittedRequests.erase(request);
+                continue;
+            }
             waitingRequests.push_back(*request);
             request = nonSubmittedRequests.erase(request);
         }
@@ -123,7 +138,7 @@ bool Server::step()
     // for each waiting reauest
     for (auto requestIndex : order)
     {
-        handled[requestIndex] = true;
+
         Request &currReq = *waitingRequests[requestIndex];
         int chosenGPUIndex = -1;
         auto maxLengthPrefix = PrefixMatch{0, std::vector<std::size_t>()};
@@ -176,27 +191,29 @@ bool Server::step()
         // if request can't be processed by any GPU, reject it
         if (chosenGPUIndex == -1)
         {
-            std::cout << "rejected " << currReq.getId()
-                      << " cycle=" << currentCycle << std::endl;
-            delete waitingRequests[requestIndex];
-            waitingRequests[requestIndex] = nullptr;
+            continue;
         }
         else
         {
+            handled[requestIndex] = true;
             // if there is gpu with a better prefix for the requst copy this prefix
-            currReq.setChoosenGPU(chosenGPUIndex);
+           currReq.setChoosenGPU(chosenGPUIndex);
+            int bestSrcGPU = -1;
             for (std::size_t gpuIndex = 0; gpuIndex < gpus.size(); gpuIndex++)
-
             {
-                if (gpus[gpuIndex].findLongestCachedPrefix(currReq.getModel().getId(),
-                                                           currReq.getModel().getEmbeddingSize(), currReq.getCacheableTokens())
-                        .matchedTokens > maxLengthPrefix.matchedTokens)
+                auto prefix = gpus[gpuIndex].findLongestCachedPrefix(
+                    currReq.getModel().getId(),
+                    currReq.getModel().getEmbeddingSize(),
+                    currReq.getCacheableTokens());
+                if (prefix.matchedTokens > maxLengthPrefix.matchedTokens)
                 {
-                    maxLengthPrefix = gpus[gpuIndex].findLongestCachedPrefix(currReq.getModel().getId(),
-                                                                             currReq.getModel().getEmbeddingSize(),
-                                                                             currReq.getCacheableTokens());
-                    gpus[chosenGPUIndex].copyMemoryFromOtherGPU(gpus[gpuIndex], maxLengthPrefix.blockIds);
+                    maxLengthPrefix = prefix;
+                    bestSrcGPU = static_cast<int>(gpuIndex);
                 }
+            }
+            if (bestSrcGPU != -1)
+            {
+                gpus[chosenGPUIndex].copyMemoryFromOtherGPU(gpus[bestSrcGPU], maxLengthPrefix.blockIds);
             }
             // move the request to active requests
             currReq.reserveMemory(gpus[chosenGPUIndex]);
@@ -227,7 +244,7 @@ bool Server::step()
         else
             ++request;
     }
-
+    currentCycle++;
     return true;
 }
 
@@ -438,6 +455,7 @@ Server::Server(Server &&other) noexcept
       policy(other.policy), currentCycle(other.currentCycle)
 {
     other.policy = nullptr;
+    other.currentCycle = 0;
 }
 
 Server &Server::operator=(Server &&other) noexcept
@@ -453,6 +471,7 @@ Server &Server::operator=(Server &&other) noexcept
         policy = other.policy;
         other.policy = nullptr;
         currentCycle = other.currentCycle;
+        other.currentCycle = 0;
     }
     return *this;
 }
